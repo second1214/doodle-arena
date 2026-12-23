@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Binance・Bybit の接続確認</title>
+<style>
+:root{color-scheme:light dark}body{font:16px/1.6 system-ui,sans-serif;margin:0 auto;padding:16px;max-width:640px}h1{font-size:20px;margin:0 0 8px}p{margin:8px 0}
+button{font:inherit;padding:12px 16px;border-radius:8px;border:1px solid #8888;width:100%;margin:8px 0;cursor:pointer}ul{list-style:none;padding:0;margin:12px 0}li{border-top:1px solid #8885;padding:10px 0;overflow-wrap:anywhere}
+b.ok{color:#15803d}b.ng{color:#b91c1c}@media(prefers-color-scheme:dark){b.ok{color:#4ade80}b.ng{color:#f87171}}small{display:block;font-size:13px;opacity:.8}textarea{width:100%;box-sizing:border-box;height:140px;font:12px/1.4 monospace}
+</style></head><body>
+<h1>Binance・Bybit の接続確認</h1>
+<p>日本の回線から取れるかを確かめます。約15秒で終わります。終わったら「結果をコピー」を押して、チャットに貼ってください。</p>
+<p id="sum" role="status">確認中…</p><button id="copy" disabled>結果をコピー</button><ul id="list"></ul>
+<p>コピーできないときは、下の文字を選んでコピーしてください。</p><textarea id="out" readonly aria-label="結果"></textarea>
+<noscript><p>この開き方では動きません。Safari か Chrome で開いてください。</p></noscript>
+<script>
+const B = 'https://fapi.binance.com', Y = 'https://api.bybit.com/v5/', five = '?symbol=BTCUSDT&period=5m&limit=3', last = a => a[a.length - 1], by = j => { if (j.retCode !== 0) throw Error(j.retMsg || '応答の形が違う'); return j.result; };
+const T = [
+  ['Binance 建玉（履歴）', B + '/futures/data/openInterestHist' + five, j => j.map(r => [r.timestamp, r.sumOpenInterest])],
+  ['Binance 建玉（今）', B + '/fapi/v1/openInterest?symbol=BTCUSDT', j => [j.time, j.openInterest]],
+  ['Binance 成行の売り買い', B + '/fapi/v1/klines?symbol=BTCUSDT&interval=5m&limit=3', j => j.map(r => [r[0], r[5], r[9]])],
+  ['Binance L/S 上位の建玉', B + '/futures/data/topLongShortPositionRatio' + five, j => j.map(r => [r.timestamp, r.longShortRatio])],
+  ['Binance L/S 上位の口座', B + '/futures/data/topLongShortAccountRatio' + five, j => j.map(r => [r.timestamp, r.longShortRatio])],
+  ['Binance L/S 全部の口座', B + '/futures/data/globalLongShortAccountRatio' + five, j => j.map(r => [r.timestamp, r.longShortRatio])],
+  ['Binance 資金調達率', B + '/fapi/v1/premiumIndex?symbol=BTCUSDT', j => [j.time, j.lastFundingRate, j.nextFundingTime]],
+  ['Binance 精算の間隔', B + '/fapi/v1/fundingInfo', j => [j.length, j.find(r => r.symbol === 'BTCUSDT')?.fundingIntervalHours ?? 'BTCなし']],
+  ['Bybit 建玉（履歴）', Y + 'market/open-interest?category=linear&symbol=BTCUSDT&intervalTime=5min&limit=3', j => by(j).list.map(r => [r.timestamp, r.openInterest, r.singleOpenInterest])],
+  ['Bybit L/S 全部の口座', Y + 'market/account-ratio?category=linear&symbol=BTCUSDT&period=5min&limit=3', j => by(j).list.map(r => [r.timestamp, r.buyRatio, r.sellRatio])],
+  ['Bybit 資金調達率・建玉（今）', Y + 'market/tickers?category=linear&symbol=BTCUSDT', j => { const r = by(j).list[0]; return [j.time, r.fundingRate, r.fundingIntervalHour, r.openInterest]; }],
+  ['Bybit 借入利率', Y + 'spot-margin-trade/data?vipLevel=No%20VIP', j => { const l = by(j).vipCoinList[0].list; return ['BTC', 'USDT'].map(c => [c, l.find(x => x.currency === c)?.hourlyBorrowRate]); }],
+];
+// アプリ内の表示は、通信の設定（signal など）を渡すと止まるので、URL だけを渡す。だめなら別の方法（XHR）で聞く
+const wait = p => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Error('応答なし（12秒）')), 12000))]);
+const viaFetch = async u => { const r = await fetch(u); return { how: 'F', status: r.status, body: await r.text() }; };
+const viaXhr = u => new Promise((yes, no) => { const x = new XMLHttpRequest(); x.open('GET', u); x.onload = () => yes({ how: 'X', status: x.status, body: x.responseText }); x.onerror = () => no(Error('通信できない')); x.send(); });
+const ask = async u => { try { return await wait(viaFetch(u)); } catch (a) { try { return await wait(viaXhr(u)); } catch (b) { throw Error(`通信できない（F ${a.name}: ${a.message} ／ X ${b.message}）`); } } };
+const $ = id => document.getElementById(id), rows = [];
+async function one([name, url, pick]) {
+  const li = document.createElement('li'), mark = document.createElement('b'), text = document.createElement('small'); li.append(mark, ' ' + name, text); mark.textContent = '…'; $('list').append(li);
+  let ok = false, note;
+  try {
+    const r = await ask(url);
+    if (r.status !== 200) note = `HTTP ${r.status}（${r.how}）${r.body.slice(0, 80)}`;
+    else { let v; try { v = JSON.stringify(pick(JSON.parse(r.body))); } catch (e) { v = null; note = '応答の形が違う：' + r.body.slice(0, 80); } if (v) { ok = v !== '[]'; note = ok ? `${v}（${r.how}）` : '空の応答'; } }
+  } catch (e) { note = e.message; }
+  mark.textContent = ok ? '○ 取れた' : '× 取れない'; mark.className = ok ? 'ok' : 'ng'; text.textContent = note; if (!ok) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; a.textContent = '直接開く'; li.append(a); } return { name, ok, note };
+}
+(async () => {
+  for (let i = 0; i < T.length; i += 3) rows.push(...await Promise.all(T.slice(i, i + 3).map(one)));
+  const n = rows.filter(r => r.ok).length; $('sum').textContent = `終わりました：${rows.length}件中 ${n}件が取れました`;
+  $('out').value = `確認した時刻 ${Date.now()}・2版・${location.protocol}\n` + rows.map(r => `${r.ok ? '○' : '×'} ${r.name}：${r.note}`).join('\n'); $('copy').disabled = false;
+})();
+$('copy').onclick = async () => { const o = $('out'); let done = false; try { await navigator.clipboard.writeText(o.value); done = true; } catch { o.focus(); o.select(); o.setSelectionRange(0, 99999); try { done = document.execCommand('copy'); } catch { } } $('copy').textContent = done ? 'コピーしました' : '下の文字を選んでコピーしてください'; };
+</script></body></html>
